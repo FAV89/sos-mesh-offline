@@ -5,30 +5,29 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.JsResult
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
-class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener {
+class MainActivity : AppCompatActivity(), MeshBus.Listener {
 
     private lateinit var webView: WebView
-    private lateinit var sensorManager: SensorManager
+    private var locationManager: LocationManager? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,7 +35,6 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
 
         MapConfig.configure(this)
         Profile.load(this)
-        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
         webView = WebView(this).apply {
             settings.apply {
@@ -47,11 +45,61 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
                 builtInZoomControls = false
                 loadsImagesAutomatically = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                setGeolocationEnabled(true)
             }
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     injectNativeBridge()
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    callback: GeolocationPermissions.Callback?
+                ) {
+                    callback?.invoke(origin, true, true)
+                }
+
+                override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                    AlertDialog.Builder(context)
+                        .setTitle("SOS Mesh")
+                        .setMessage(message)
+                        .setPositiveButton("OK") { _, _ -> result?.confirm() }
+                        .setCancelable(false)
+                        .show()
+                    return true
+                }
+
+                override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                    AlertDialog.Builder(context)
+                        .setTitle("SOS Mesh")
+                        .setMessage(message)
+                        .setPositiveButton("OK") { _, _ -> result?.confirm() }
+                        .setNegativeButton("Anulează") { _, _ -> result?.cancel() }
+                        .setCancelable(false)
+                        .show()
+                    return true
+                }
+
+                override fun onJsPrompt(
+                    view: WebView?,
+                    url: String?,
+                    message: String?,
+                    defaultValue: String?,
+                    result: android.webkit.JsPromptResult?
+                ): Boolean {
+                    val input = EditText(context).apply {
+                        setText(defaultValue ?: "")
+                    }
+                    AlertDialog.Builder(context)
+                        .setTitle(message ?: "Introduceți valoarea")
+                        .setView(input)
+                        .setPositiveButton("OK") { _, _ -> result?.confirm(input.text.toString()) }
+                        .setNegativeButton("Anulează") { _, _ -> result?.cancel() }
+                        .setCancelable(false)
+                        .show()
+                    return true
                 }
             }
             addJavascriptInterface(AndroidBridge(), "AndroidBridge")
@@ -96,7 +144,6 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
         webView.evaluateJavascript("window.isAndroidApp = true;", null)
     }
 
-    // ---------- Permisiuni & Serviciu ----------
     private fun neededPermissions(): List<String> {
         val p = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -131,7 +178,6 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
         } catch (_: Exception) {}
     }
 
-    private var locationManager: LocationManager? = null
     private val localListener = object : LocationListener {
         override fun onLocationChanged(loc: Location) {
             MeshBus.location(loc.latitude, loc.longitude)
@@ -156,9 +202,6 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER))?.let { localListener.onLocationChanged(it) }
         } catch (_: Exception) {}
     }
-
-    override fun onSensorChanged(e: SensorEvent) {}
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     override fun onLocation(lat: Double, lon: Double) {}
     override fun onChanged() {}
