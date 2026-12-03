@@ -164,6 +164,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
       <div class="mapHud">
         <div class="hudChip">📍 <b id="hudPos">—</b></div>
         <div class="hudChip">🛰️ Noduri în rază: <b id="hudNodes">0</b> · Rază: <b>2 km</b></div>
+        <div class="hudChip" id="compassChip" style="display:none"><span id="compArrow" style="display:inline-block;transition:transform .2s;color:#ff4d5e">▲</span> <span id="compTxt">Busolă</span></div>
         <div class="hudChip" id="statusChip"><span id="status"></span></div>
       </div>
       <div class="legend">
@@ -196,7 +197,8 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
       <div class="row"><span>ID nod</span><span class="v" id="myId">—</span></div>
       <div class="row"><span>Nume</span><span class="v" id="myNameRow">—</span></div>
       <div class="row"><span>Grup</span><span class="v" id="myGroupRow">—</span></div>
-      <div class="row"><span>Alarme retransmise prin BT (active)</span><span class="v" id="relayed">0</span></div>
+      <div class="row"><span id="lblRelayed">Alarme retransmise prin BT (active)</span><span class="v" id="relayed">0</span></div>
+      <div class="row" id="rowBtPkts" style="display:none"><span>Pachete Bluetooth primite</span><span class="v" id="btPkts">0</span></div>
       <div class="row"><span>Înregistrări unice văzute (sesiune)</span><span class="v" id="seenCount">0</span></div>
     </div>
   </section>
@@ -223,6 +225,8 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
       <h3>Setări</h3>
       <div class="toggleRow"><span id="visLabel">Vizibil pe hartă</span>
         <label class="switch"><input type="checkbox" id="optVisible"><span class="slider"></span></label></div>
+      <div class="toggleRow" id="rowBattery" style="display:none"><span>Economie baterie (scanare și GPS mai rare când nu e nicio alarmă)</span>
+        <label class="switch"><input type="checkbox" id="optBattery"><span class="slider"></span></label></div>
       <div class="toggleRow"><span>Sunet și vibrație la alarmă nouă</span>
         <label class="switch"><input type="checkbox" id="optSound"><span class="slider"></span></label></div>
       <div class="row"><span>Poreclă (3-8 litere/cifre)</span><span class="v"><input class="txtIn" id="nameInput" maxlength="8" autocomplete="off" aria-label="Poreclă"></span></div>
@@ -263,7 +267,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
       <button class="btn danger" id="btnAdmin">Admin</button>
     </div>
 
-    <div class="card">
+    <div class="card" id="apkCard">
       <h3>📱 Aplicația Android</h3>
       <p class="note">Pagina web folosește internetul (Firebase). <b>Aplicația Android</b> adaugă mesh-ul <b>Bluetooth fără internet</b>, busola către cea mai apropiată alarmă, lanterna Morse, harta descărcată automat și economia de baterie.</p>
       <a class="btn acc" href="https://github.com/FAV89/sos-mesh-offline/releases/latest" target="_blank" rel="noopener">Descarcă ultima versiune (APK)</a>
@@ -329,6 +333,52 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     return 2*Rr*Math.asin(Math.sqrt(s));
   }
   function fmtDist(m){return m<1000?Math.round(m)+' m':(m/1000).toFixed(2)+' km'}
+  function bearing(a,b){
+    var la1=a.lat*Math.PI/180, la2=b.lat*Math.PI/180, dl=(b.lon-a.lon)*Math.PI/180;
+    var y=Math.sin(dl)*Math.cos(la2), x=Math.cos(la1)*Math.sin(la2)-Math.sin(la1)*Math.cos(la2)*Math.cos(dl);
+    return (Math.atan2(y,x)*180/Math.PI+360)%360;
+  }
+
+  // ---------- Aplicația Android (WebView): pagina vorbește cu serviciul nativ prin AndroidBridge ----------
+  var NATIVE=false; try{NATIVE=!!(window.AndroidBridge&&window.AndroidBridge.isNative&&window.AndroidBridge.isNative())}catch(e){}
+  function nbCall(fn){ if(!NATIVE) return; try{fn(window.AndroidBridge)}catch(e){} }
+  function copyText(t,done){
+    if(NATIVE){ try{window.AndroidBridge.copy(t); if(done)done(); return}catch(e){} }
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(t).then(function(){if(done)done()},function(){window.prompt('Copiază:',t)});
+    } else window.prompt('Copiază:',t);
+  }
+  function openExternal(url){
+    if(NATIVE){ try{window.AndroidBridge.openUrl(url);return}catch(e){} }
+    location.href=url;
+  }
+  // SHA-256 în JavaScript pur (rezervă pentru WebView/file://, unde crypto.subtle poate lipsi)
+  function ror(x,n){return (x>>>n)|(x<<(32-n))}
+  function sha256hex(str){
+    var K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    var H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    var u=unescape(encodeURIComponent(str)), bytes=[], i, t;
+    for(i=0;i<u.length;i++) bytes.push(u.charCodeAt(i));
+    var bits=bytes.length*8;
+    bytes.push(0x80); while(bytes.length%64!==56) bytes.push(0);
+    bytes.push(0,0,0,0,(bits>>>24)&255,(bits>>>16)&255,(bits>>>8)&255,bits&255);
+    var w=new Array(64);
+    for(var off=0;off<bytes.length;off+=64){
+      for(t=0;t<16;t++) w[t]=(bytes[off+t*4]<<24)|(bytes[off+t*4+1]<<16)|(bytes[off+t*4+2]<<8)|bytes[off+t*4+3];
+      for(t=16;t<64;t++){
+        var s0=ror(w[t-15],7)^ror(w[t-15],18)^(w[t-15]>>>3), s1=ror(w[t-2],17)^ror(w[t-2],19)^(w[t-2]>>>10);
+        w[t]=(w[t-16]+s0+w[t-7]+s1)|0;
+      }
+      var a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];
+      for(t=0;t<64;t++){
+        var S1=ror(e,6)^ror(e,11)^ror(e,25), ch=(e&f)^(~e&g), t1=(h+S1+ch+K[t]+w[t])|0;
+        var S0=ror(a,2)^ror(a,13)^ror(a,22), mj=(a&b)^(a&c)^(b&c), t2=(S0+mj)|0;
+        h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;
+      }
+      H[0]=(H[0]+a)|0;H[1]=(H[1]+b)|0;H[2]=(H[2]+c)|0;H[3]=(H[3]+d)|0;H[4]=(H[4]+e)|0;H[5]=(H[5]+f)|0;H[6]=(H[6]+g)|0;H[7]=(H[7]+h)|0;
+    }
+    return H.map(function(x){return ('00000000'+(x>>>0).toString(16)).slice(-8)}).join('');
+  }
 
   // ---------- Profil ----------
   var prof=(function(){var p={};try{p=JSON.parse(localStorage.getItem('sos-profile')||'{}')}catch(e){}return p})();
@@ -344,6 +394,9 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   saveProf();
   var adminCode=null;  // doar în memorie, pe durata sesiunii
 
+  function syncNative(){
+    nbCall(function(b){b.syncProfile(prof.name||'',prof.uid,prof.group||'',prof.groupName||'',!!shareOn())});
+  }
   function cloudOn(){return !!(DB_URL&&prof.group&&prof.group.length>=6)}
   function base(){return R()+'/g/'+prof.group}
 
@@ -402,8 +455,13 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
 
   // ---------- Hartă (Leaflet, cu dale reale) ----------
   var map=L.map('map',{zoomControl:false}).setView([47.6567,23.585],14);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,
-    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+  if(NATIVE){
+    L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=cb1_5dkf_1_57d40daf6b5b373875d498da',{maxZoom:19,
+      attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, &copy; <a href="https://carto.com/attributions">CARTO</a>'}).addTo(map);
+  } else {
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,
+      attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+  }
   var COLORS={red:'#e5393b',blue:'#2f7de1',cyan:'#00acc1'};
   var TYPE_COLORS=['#e5393b','#e91e63','#ff6d00','#ffc107','#7e57c2','#8d6e63'];
   var TYPE_SYMBOLS=['!','✚','🔥','⚠','💧','?'];
@@ -430,7 +488,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   function clearStore(store){Object.keys(store).forEach(function(k){map.removeLayer(store[k]);delete store[k]})}
 
   var me=null, acc=null, gpsT=null, sosOn=false, sosId=0, sosType=0, follow=false;
-  var meM={}, alertM={}, peopleM={}, manualM={};
+  var meM={}, alertM={}, peopleM={}, manualM={}, btM={}, btNodes=[], nat={}, knownBt={}, cloudAlertIds={}, btReady=false;
   var rangeCircle=null;
 
   function renderMe(){
@@ -461,7 +519,12 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     if(first){map.setView([me.lat,me.lon],16);syncPresence(true);renderNodes()}
     if(follow) map.setView([me.lat,me.lon],map.getZoom(),{animate:false});   // EU activ: harta rămâne centrată pe mine
   }
+  window.updateLocation=function(lat,lon,a){
+    if(!NATIVE) return;
+    onPos({coords:{latitude:lat,longitude:lon,accuracy:(a&&a>0)?a:(acc||20)}});
+  };
   function startGps(){
+    if(NATIVE){toast('Locația este gestionată de aplicație.');return}
     if(!navigator.geolocation){toast('Acest browser nu are GPS.');return}
     if(gpsWatch!==null){toast('GPS deja pornit.');return}
     toast('Pornesc GPS…');
@@ -479,7 +542,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     if(!force&&Date.now()-lastPres<30000) return;
     lastPres=Date.now();
     fetch(base()+'/presence/'+prof.uid+'.json',{method:'PUT',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:prof.name,uid:prof.uid,lat:me.lat,lon:me.lon,src:'web',timestamp:now()})}).catch(function(){});
+      body:JSON.stringify({name:prof.name,uid:prof.uid,lat:me.lat,lon:me.lon,src:NATIVE?'apk':'web',timestamp:now()})}).catch(function(){});
   }
   function delPresence(){if(cloudOn()) fetch(base()+'/presence/'+prof.uid+'.json',{method:'DELETE'}).catch(function(){})}
   setInterval(function(){syncPresence(false)},15000);
@@ -520,12 +583,15 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     if(!prof.name&&!askName()){toast('Ai nevoie de o poreclă de minim 3 caractere.');return}
     sosOn=true; sosType=typeIdx; sosId=Math.floor(Math.random()*32000)+1; lastResp='';
     prof.lastType=typeIdx; saveProf();
+    syncNative();
+    nbCall(function(b){b.triggerSos(typeIdx,sosId)});     // mesh Bluetooth, aceeași alarmă (ID) ca în cloud
     delPresence(); putSos(); renderMe(); updSosUI();
     vib([300,100,300,100,600]); beep(1100,.4,.25);
     status('SOS ACTIV #'+sosId+' ('+prof.name+'#'+prof.uid+', '+TYPES[typeIdx]+')'+(cloudOn()?'. Se trimite în grup.':'. Nu ești într-un grup, deci nu se trimite nicăieri (fila SOS → Grupuri).'));
   }
   function stopSos(){
     sosOn=false;
+    nbCall(function(b){b.stopSos()});
     if(cloudOn()){var b=base();fetch(b+'/sos/'+sosId+'.json',{method:'DELETE'}).catch(function(){});delResp(b,sosId)}
     renderMe(); updSosUI(); syncPresence(true); lastResp=''; status('Alarma oprită.');
   }
@@ -631,7 +697,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
         nodes.push({kind:'member',id:k,name:p.name||'?',uid:k,lat:p.lat,lon:p.lon,ts:p.timestamp,src:p.src==='web'?'web':'aplicație',color:p.src==='web'?COLORS.cyan:COLORS.blue});
       });
       prune(peopleM,seenP);
-      cloudNodes=nodes;
+      cloudNodes=nodes; cloudAlertIds=liveIds;
       if(firstPoll){firstPoll=false;if(n) addFeed('sys',n+(n===1?' alarmă activă':' alarme active')+' în grupul '+(prof.groupName||prof.group)+'.')}
       if(sosOn){
         var r=res[4]||{}, names=Object.keys(r).map(function(k){return (r[k]&&r[k].name||'')+'#'+k});
@@ -648,7 +714,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
 
   // ---------- Noduri (date reale din cloud + alarme adăugate din SMS) ----------
   function allNodes(){
-    var l=cloudNodes.slice();
+    var l=cloudNodes.concat(btNodes);
     loadM().forEach(function(a){
       l.push({kind:'manual',id:'m'+a.id,name:'SMS #'+a.id,uid:'',lat:a.lat,lon:a.lon,ts:Math.floor((a.ts||Date.now())/1000),color:'#e5393b'});
     });
@@ -663,6 +729,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     var relayed=cloudNodes.filter(function(n){return n.kind==='alarm'&&n.hops>0}).length;
     $('relayed').textContent=relayed;
     $('seenCount').textContent=seenCount;
+    if(NATIVE){ $('relayed').textContent=nat.relayed||0; $('btPkts').textContent=nat.btPackets||0; }
     $('myId').textContent=prof.name?(prof.name+'#'+prof.uid):prof.uid;
     $('myNameRow').textContent=prof.name||'—';
     $('myGroupRow').textContent=prof.group?(prof.groupName||prof.group):'fără grup';
@@ -689,6 +756,51 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
       card.onclick=function(){showView('mapView');map.setView([n.lat,n.lon],17)};
       wrap.appendChild(card);
     });
+    renderCompass();
+  }
+
+  // ---------- Busolă către cea mai apropiată alarmă (doar în aplicație: azimutul vine de la senzor) ----------
+  function renderCompass(){
+    if(!NATIVE) return;
+    var arrow=$('compArrow'), txtEl=$('compTxt');
+    var list=allNodes().filter(function(n){return n.kind==='alarm'||n.kind==='manual'});
+    if(!me||!list.length){txtEl.textContent='Busolă: nicio alarmă activă';arrow.style.visibility='hidden';return}
+    var best=null,bd=1e12;
+    list.forEach(function(n){var d=distM(me,{lat:n.lat,lon:n.lon});if(d<bd){bd=d;best=n}});
+    var b=bearing(me,{lat:best.lat,lon:best.lon}), dirs=['N','NE','E','SE','S','SV','V','NV'];
+    var txt=(best.name||'SOS')+(best.uid?'#'+best.uid:'')+' • '+fmtDist(bd)+' • '+Math.round(b)+'° '+dirs[Math.round(b/45)%8];
+    if(nat.az>=0){arrow.style.visibility='visible';arrow.style.transform='rotate('+((b-nat.az+360)%360)+'deg)'}
+    else{arrow.style.visibility='hidden';txt+=' (busola se calibrează…)'}
+    txtEl.textContent=txt;
+  }
+
+  // ---------- Alarme primite prin Bluetooth (de la serviciul nativ) ----------
+  function btPopup(layer){
+    var a=layer._a||{}, box=document.createElement('div'); box.className='pop';
+    box.innerHTML='<b>'+esc(a.name?a.name+'#'+(a.uid||''):'Necunoscut')+'</b><br>SOS #'+esc(a.sosId)+' — '+esc(a.type)+'<br>primit prin Bluetooth • salturi: '+esc(a.hops)+'<br>'+esc(a.lat.toFixed(5))+', '+esc(a.lon.toFixed(5));
+    return box;
+  }
+  function pollNative(){
+    if(!NATIVE) return;
+    var s; try{s=JSON.parse(window.AndroidBridge.getState())}catch(e){return}
+    nat=s;
+    if(s.lat&&s.lon) onPos({coords:{latitude:s.lat,longitude:s.lon,accuracy:s.acc>0?s.acc:20}});   // locația vine de la aplicație
+    var seen={}, nodes=[];
+    (s.alerts||[]).forEach(function(a){
+      if(cloudAlertIds[a.id]) return;                    // aceeași alarmă există deja din cloud
+      var k='b'+a.id, ti=Math.min(Math.max(a.type|0,0),TYPES.length-1);
+      seen[k]=1; noteSeen(k);
+      var obj={sosId:a.id,type:TYPES[ti],lat:a.lat,lon:a.lon,hops:a.hops,name:a.name,uid:a.uid,timestamp:now()-(a.age||0)*60};
+      var m=upsert(btM,k,a.lat,a.lon,html(TYPE_COLORS[ti],a.name?a.name+'#'+(a.uid||''):'SOS',true,false,TYPE_SYMBOLS[ti]),btPopup);
+      m._a=obj;
+      nodes.push({kind:'alarm',id:k,name:a.name||'SOS',uid:a.uid||'',lat:a.lat,lon:a.lon,ts:obj.timestamp,type:TYPES[ti],hops:a.hops,color:TYPE_COLORS[ti]});
+      if(!knownBt[a.id]){knownBt[a.id]=1;if(btReady) announceAlert(obj)}
+    });
+    prune(btM,seen);
+    Object.keys(knownBt).forEach(function(id){if(!seen['b'+id]) delete knownBt[id]});
+    btReady=true; btNodes=nodes;
+    if(!pollNative.init){pollNative.init=true;$('optBattery').checked=!!s.battery}
+    renderNodes(); updNet();
   }
 
   // ---------- Butoane hartă ----------
@@ -751,7 +863,9 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   }
   // identificator secret = SHA-256(nume + ":" + parolă), primele 20 de caractere (ca în aplicație)
   function groupId(name,pass){
-    var data=new TextEncoder().encode('sosmesh-v1:'+name.toLowerCase()+':'+pass);
+    var s='sosmesh-v1:'+name.toLowerCase()+':'+pass;
+    if(!(window.crypto&&window.crypto.subtle&&window.TextEncoder)) return Promise.resolve(sha256hex(s).slice(0,20));
+    var data=new TextEncoder().encode(s);
     return crypto.subtle.digest('SHA-256',data).then(function(buf){
       return Array.prototype.map.call(new Uint8Array(buf),function(x){return ('0'+x.toString(16)).slice(-2)}).join('').slice(0,20);
     });
@@ -763,11 +877,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     if(!pass||pass.length<6){window.alert('Parola are minim 6 caractere.');return null}
     return {name:name,pass:pass};
   }
-  function needCrypto(){
-    if(window.crypto&&window.crypto.subtle) return true;
-    window.alert('Acest browser nu permite grupurile private aici (are nevoie de o conexiune https). Deschide pagina de pe adresa https://fav89.github.io/sos-mesh-offline/');
-    return false;
-  }
+  function needCrypto(){return true}   // SHA-256 are rezervă în JavaScript pur
   function joinGroup(){
     if(!needCrypto()) return;
     var np=askNamePass(); if(!np) return;
@@ -798,7 +908,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
                                 fetch(R()+'/meta/'+gid+'/name.json',{method:'PUT',headers:H,body:JSON.stringify(np.name)})]).then(function(){
               switchGroup(gid,np.name);
               var inv='Grup: '+np.name+'\nParolă: '+np.pass;
-              (navigator.clipboard?navigator.clipboard.writeText(inv):Promise.reject()).catch(function(){});
+              copyText(inv);
               status('Grup creat: '+np.name+'. Invitația (nume + parolă) e copiată, o poți lipi într-un mesaj. Parola nu se poate recupera.');
             });
           });
@@ -929,18 +1039,18 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   $('btnLeave').onclick=function(){leaveGroup();status('Ai ieșit din grup.')};
   $('btnCopy').onclick=function(){
     var t=sosText(); if(!t){toast('Aștept poziția GPS…');return}
-    (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){status('Copiat: '+t)},function(){window.prompt('Copiază mesajul:',t)});
+    copyText(t,function(){status('Copiat: '+t)});
   };
   $('btnSms').onclick=function(){
     var t=sosText(); if(!t){toast('Aștept poziția GPS…');return}
-    location.href='sms:?body='+encodeURIComponent(t+' https://www.openstreetmap.org/?mlat='+me.lat+'&mlon='+me.lon);
+    openExternal('sms:?body='+encodeURIComponent(t+' https://www.openstreetmap.org/?mlat='+me.lat+'&mlon='+me.lon));
   };
   $('btnAddSms').onclick=addManual;
   $('btnAdmin').onclick=adminMenu;
 
   $('optVisible').onchange=function(){
     var v=this.checked; if(isGlobal()) prof.presenceGlobal=v; else prof.presence=v;
-    saveProf(); if(!v) delPresence(); else syncPresence(true);
+    saveProf(); syncNative(); if(!v) delPresence(); else syncPresence(true);
     toast(v?'Ceilalți din grup te văd pe hartă.':'Nu mai ești vizibil pe hartă. Alarmele tale rămân vizibile.');
   };
   $('optSound').onchange=function(){prof.sound=this.checked;saveProf();toast(this.checked?'Sunet activat ✔':'Sunet dezactivat')};
@@ -977,7 +1087,9 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
         var d=seq[g][i];
         beep(900,unit*d/1000,.25,true);
         if(!flashOn) $('flashOverlay').style.display='block';      // și lumină, ca să se vadă fără sunet
+        nbCall(function(b){b.torch(true)});                         // în aplicație: și blițul telefonului
         await wait(unit*d);
+        nbCall(function(b){b.torch(false)});
         if(!flashOn) $('flashOverlay').style.display='none';
         await wait(unit);
       }
@@ -993,6 +1105,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     else if(!cloudOn()){txt='ONLINE · FĂRĂ GRUP'}
     else if(cloudOk===false){cls+=' off';txt='CLOUD INDISPONIBIL'}
     else{txt='CLOUD · '+(prof.groupName||prof.group)}
+    if(NATIVE){ txt=(nat.btOn?'MESH BT':'BT OPRIT')+' · '+txt; cls=nat.btOn?'dot':'dot off' }
     $('netDot').className=cls; $('netTxt').textContent=txt;
   }
   window.addEventListener('online',updNet); window.addEventListener('offline',updNet);
@@ -1004,8 +1117,23 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     $('optVisible').checked=!!shareOn();
     $('optSound').checked=!!prof.sound;
     $('nameInput').value=prof.name||'';
+    syncNative();
     renderNodes();
   }
+
+  window.onNativeBack=function(){
+    if($('modal').classList.contains('show')){closeModal();return true}
+    if($('menu').classList.contains('show')){closeMenu();return true}
+    if(flashOn){flashOn=false;$('flashOverlay').style.display='none';return true}
+    if(siren){clearInterval(siren);siren=null;return true}
+    var act=document.querySelector('.view.active');
+    if(act&&act.id!=='mapView'){showView('mapView');return true}
+    return false;
+  };
+  $('optBattery').onchange=function(){
+    var v=this.checked; nbCall(function(b){b.setBattery(v)});
+    toast(v?'Economie baterie activă: scanare și GPS mai rare cât nu e nicio alarmă; ecranul se stinge normal.':'Economie baterie oprită.');
+  };
 
   // ---------- Pornire ----------
   TYPES.forEach(function(t,i){
@@ -1016,15 +1144,21 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     $('typeLegend').appendChild(row);
   });
   setType(Math.min(Math.max(prof.lastType||0,0),TYPES.length-1));
+  if(NATIVE){
+    $('rowBattery').style.display='flex'; $('rowBtPkts').style.display='flex';
+    $('apkCard').style.display='none'; $('compassChip').style.display='block';
+    $('lblRelayed').textContent='Alarme retransmise de mine (BT)';
+    setInterval(pollNative,2000); pollNative();
+  }
   rebuildFeed(); updBadge(); updSosUI(); updAdminUi(); updateFollowUi();
   renderProfile(); showManual(); updNet(); updGpsUI();
-  startGps();
+  if(!NATIVE) startGps();
   if(!prof.name){setTimeout(function(){askName()},400)}
   setTimeout(function(){map.invalidateSize()},200);
 })();
 </script>
 <script>
-if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./service-worker.js'); }
+if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('./service-worker.js').catch(function(){}); } catch (e) {} }
 </script>
 </body>
 </html>

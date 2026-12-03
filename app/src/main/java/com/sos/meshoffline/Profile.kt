@@ -64,6 +64,15 @@ object Profile {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** ID-ul vine din pagină (același alfabet de 32 de caractere), ca pachetele Bluetooth și cloud-ul să poarte aceeași identitate. */
+    fun setUid(ctx: Context, u: String) {
+        val v = u.uppercase()
+        if (v.length == 4 && v.all { it in UID_ALPHABET }) {
+            uid = v
+            prefs(ctx).edit().putString("uid", uid).apply()
+        }
+    }
+
     fun setName(ctx: Context, n: String) {
         name = sanitizeName(n)
         prefs(ctx).edit().putString("name", name).apply()

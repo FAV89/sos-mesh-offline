@@ -43,6 +43,11 @@ object MeshBus {
     @Volatile var mySosType = 0
     @Volatile var status = "Pornesc serviciul Mesh..."
     @Volatile var clearAtSec = 0L
+    /** Contoare reale, afișate în pagină (tab-ul Noduri). */
+    @Volatile var btPackets = 0L                       // pachete Bluetooth valide primite
+    @Volatile var myAcc = 0f                           // acuratețea ultimei poziții (metri)
+    val seenIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()      // alarme distincte primite prin Bluetooth
+    val relayedIds: MutableSet<Int> = ConcurrentHashMap.newKeySet()   // alarme pe care le-am retransmis eu
     /** Setat de meniu: serviciul verifică și actualizează acum harta offline. */
     @Volatile var mapForce = false
     @Volatile var people: Map<String, Person> = emptyMap()

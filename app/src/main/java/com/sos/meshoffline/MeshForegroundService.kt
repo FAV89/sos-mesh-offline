@@ -34,6 +34,7 @@ class MeshForegroundService : Service() {
         const val ACTION_SOS_STOP = "com.sos.meshoffline.SOS_STOP"
         const val ACTION_QUIT = "com.sos.meshoffline.QUIT"
         const val EXTRA_TYPE = "type"
+        const val EXTRA_ID = "sosId"          // ID-ul alarmei, ales de pagină (aceeași alarmă în cloud și în Bluetooth)
         private const val CHANNEL = "mesh"
         private const val ALERT_CHANNEL = "alerts"
         private const val NOTIF_ID = 1
@@ -111,6 +112,8 @@ class MeshForegroundService : Service() {
 
             if (MeshBus.sosActive && id == MeshBus.mySosId) return
             if (lat.isNaN() || lon.isNaN() || lat !in -90f..90f || lon !in -180f..180f) return
+            MeshBus.btPackets++                                     // pachet Bluetooth valid, al altcuiva
+            MeshBus.seenIds.add(id)
 
             val now = System.currentTimeMillis()
             if (age >= MeshBus.MAX_AGE_MIN) return                               // prea veche: moare în mesh
@@ -154,6 +157,7 @@ class MeshForegroundService : Service() {
 
             // 1. Curățenie: alarme expirate (30 min) sau șterse de admin
             MeshBus.prune()
+            MeshBus.relayedIds.retainAll(relayQueue.keys)
             relayQueue.values.removeAll { it.age(now) >= MeshBus.MAX_AGE_MIN || now / 1000 - it.age(now) * 60L <= MeshBus.clearAtSec }
 
             // 2. Pachetele de emis: al meu + cele retransmise
@@ -213,7 +217,9 @@ class MeshForegroundService : Service() {
             // 6. Emisie Bluetooth: un pachet pe ciclu, în rotație
             if (list.isNotEmpty()) {
                 rotateIndex = (rotateIndex + 1) % list.size
-                advertise(list[rotateIndex], now)
+                val chosen = list[rotateIndex]
+                if (!(MeshBus.sosActive && chosen.id == MeshBus.mySosId)) MeshBus.relayedIds.add(chosen.id)   // alarma altcuiva, retransmisă de mine
+                advertise(chosen, now)
             } else {
                 stopAdvertising()
             }
@@ -351,7 +357,8 @@ class MeshForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_SOS_START -> {
-                MeshBus.mySosId = Random.nextInt(1, 32000)
+                val wanted = intent.getIntExtra(EXTRA_ID, 0)
+                MeshBus.mySosId = if (wanted in 1..32000) wanted else Random.nextInt(1, 32000)
                 MeshBus.mySosType = intent.getIntExtra(EXTRA_TYPE, 0)
                 MeshBus.sosActive = true
                 lastOwnUpload = 0L
