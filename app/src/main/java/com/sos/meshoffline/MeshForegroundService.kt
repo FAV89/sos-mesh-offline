@@ -335,6 +335,7 @@ class MeshForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         Profile.load(this)
+        CloudAuth.load(this)
         MapConfig.configure(this)
         createChannels()
         val notif = buildNotification()

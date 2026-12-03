@@ -7,7 +7,6 @@ import java.security.SecureRandom
 object Profile {
     private const val PREFS = "profile"
     private const val UID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   // 32 de caractere, fără 0/O/1/I
-    private const val TOKEN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
     var name = ""
         private set
@@ -26,7 +25,6 @@ object Profile {
     var presenceGlobal = false
         private set
     /** Secret, rămâne doar pe telefon. Dovedește că ești proprietarul grupurilor create (max 3 per jeton). */
-    var ownerToken = ""
         private set
 
     const val GLOBAL = "GLOBAL"
@@ -54,11 +52,9 @@ object Profile {
             groupName = p.getString("groupName2", "") ?: ""
         }
         uid = p.getString("uid", "") ?: ""
-        ownerToken = p.getString("token", "") ?: ""
         val r = SecureRandom()
         val e = p.edit()
         if (uid.length != 4) { uid = (1..4).map { UID_ALPHABET[r.nextInt(32)] }.joinToString(""); e.putString("uid", uid) }
-        if (ownerToken.length < 20) { ownerToken = (1..24).map { TOKEN_ALPHABET[r.nextInt(TOKEN_ALPHABET.length)] }.joinToString(""); e.putString("token", ownerToken) }
         e.apply()
     }
 

@@ -6,15 +6,15 @@ import android.net.NetworkCapabilities
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 /**
  * Legătura cu Firebase Realtime Database (REST).
  *  /g/{GRUP}/...     datele grupului (alarme, prezență, răspunsuri, marcaj admin)
  *  /meta/{GRUP}/...  registrul grupurilor (creat, proprietar, șters)
- *  /owners/{JETON}/groups/{GRUP}  grupurile create de un proprietar (max 3, impus de regulile Firebase)
- *  /adminCheck/{COD}  se poate citi doar dacă COD = /config/adminCode (verificare admin fără a stoca nimic)
+ *  /owners/{UID}/groups/{SLOT}  grupurile create de un proprietar (max 3, impus de regulile Firebase)
+ *  /config/admins/{UID}  există doar pentru telefoanele admin (setat din consola Firebase)
+ * Toate cererile poartă jetonul contului anonim (`auth=`), vezi CloudAuth.
  */
 object CloudGateway {
     const val DB_URL = "https://sos-offline-mash-default-rtdb.europe-west1.firebasedatabase.app/"
@@ -45,7 +45,6 @@ object CloudGateway {
 
     private fun root() = DB_URL.trimEnd('/')
     private fun base() = "${root()}/g/${Profile.group}"
-    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     fun hasInternet(ctx: Context): Boolean {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -54,9 +53,15 @@ object CloudGateway {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
+    /** Adaugă jetonul anonim (regulile Firebase cer `auth`). Fără jeton, Firebase respinge cererea. */
+    private fun withAuth(url: String): String {
+        val t = CloudAuth.token()
+        return if (t.isEmpty()) url else url + (if (url.contains('?')) "&" else "?") + "auth=" + t
+    }
+
     private fun http(method: String, url: String, body: String? = null): Pair<Int, String> {
         return try {
-            val conn = URL(url).openConnection() as HttpURLConnection
+            val conn = URL(withAuth(url)).openConnection() as HttpURLConnection
             conn.requestMethod = method
             conn.connectTimeout = 15000     // internet slab (3G): timeout generos
             conn.readTimeout = 15000
@@ -104,6 +109,7 @@ object CloudGateway {
                 put("lat", lat); put("lon", lon); put("hops", hops)
                 put("name", name); put("uid", uid)
                 put("timestamp", tsSec)
+                put("auth", CloudAuth.uid())
             }.toString()
             onDone(http("PUT", "$b/sos/$id.json", body).first in 200..299)
         }
@@ -123,13 +129,18 @@ object CloudGateway {
             onDone(false); return
         }
         val b = base()
-        val body = JSONObject().apply {
-            put("name", Profile.name); put("uid", Profile.uid)
-            put("lat", MeshBus.myLat); put("lon", MeshBus.myLon)
-            put("src", "apk")
-            put("timestamp", System.currentTimeMillis() / 1000)
-        }.toString()
-        exec.execute { onDone(http("PUT", "$b/presence/${Profile.uid}.json", body).first in 200..299) }
+        val name = Profile.name; val uid = Profile.uid
+        val lat = MeshBus.myLat; val lon = MeshBus.myLon
+        exec.execute {
+            val body = JSONObject().apply {
+                put("name", name); put("uid", uid)
+                put("lat", lat); put("lon", lon)
+                put("src", "apk")
+                put("timestamp", System.currentTimeMillis() / 1000)
+                put("auth", CloudAuth.uid())
+            }.toString()
+            onDone(http("PUT", "$b/presence/$uid.json", body).first in 200..299)
+        }
     }
 
     /** Apelat ÎNAINTE de schimbarea grupului (adresa se calculează acum, nu mai târziu). */
@@ -143,11 +154,15 @@ object CloudGateway {
     fun respond(ctx: Context, alertId: Int, onDone: (Boolean) -> Unit) {
         if (!enabled || Profile.name.length < 3 || !hasInternet(ctx.applicationContext)) { onDone(false); return }
         val b = base()
-        val body = JSONObject().apply {
-            put("name", Profile.name)
-            put("timestamp", System.currentTimeMillis() / 1000)
-        }.toString()
-        exec.execute { onDone(http("PUT", "$b/resp/$alertId/${Profile.uid}.json", body).first in 200..299) }
+        val name = Profile.name; val uid = Profile.uid
+        exec.execute {
+            val body = JSONObject().apply {
+                put("name", name)
+                put("timestamp", System.currentTimeMillis() / 1000)
+                put("auth", CloudAuth.uid())
+            }.toString()
+            onDone(http("PUT", "$b/resp/$alertId/$uid.json", body).first in 200..299)
+        }
     }
 
     // ---------- grupuri ----------
@@ -168,8 +183,9 @@ object CloudGateway {
     /** Grupurile create de mine: lista de (identificator, nume). */
     fun listOwned(ctx: Context, onResult: (List<Pair<String, String>>?) -> Unit) {
         if (!hasInternet(ctx.applicationContext)) { onResult(null); return }
-        val r = root(); val token = Profile.ownerToken
+        val r = root()
         exec.execute {
+            val token = CloudAuth.uid()
             val (c, t) = http("GET", "$r/owners/$token/groups.json")
             if (c !in 200..299) { onResult(null); return@execute }
             val o = parseObj(t)
@@ -182,9 +198,11 @@ object CloudGateway {
     /** Creează un grup privat (nume min 2 + parolă min 6). Regulile Firebase permit maximum 3 grupuri per proprietar. */
     fun createGroup(ctx: Context, name: String, password: String, onDone: (Boolean, String, String) -> Unit) {
         if (!hasInternet(ctx.applicationContext)) { onDone(false, "Nu există internet.", ""); return }
-        val r = root(); val token = Profile.ownerToken
+        val r = root()
         val gid = Profile.groupId(name, password)
         exec.execute {
+            val token = CloudAuth.uid()
+            if (token.isEmpty()) { onDone(false, "Nu am putut verifica identitatea (fără internet?).", ""); return@execute }
             val (c0, t0) = http("GET", "$r/owners/$token/groups.json")
             if (c0 !in 200..299) { onDone(false, "Eroare de rețea ($c0).", ""); return@execute }
             // limita de 3: proprietarul are 3 sloturi (1, 2, 3); un grup nou ocupă primul slot liber
@@ -212,10 +230,11 @@ object CloudGateway {
     fun deleteOwnGroup(ctx: Context, code: String, onDone: (Boolean, String) -> Unit) {
         if (!validCode(code)) { onDone(false, "Cod de grup invalid."); return }
         if (!hasInternet(ctx.applicationContext)) { onDone(false, "Nu există internet."); return }
-        val r = root(); val token = Profile.ownerToken
+        val r = root()
         exec.execute {
-            // Întâi marcajul „șters" (regulile verifică jetonul proprietarului). Abia apoi golim datele.
-            val body = JSONObject().apply { put("ts", System.currentTimeMillis() / 1000); put("code", token) }.toString()
+            val token = CloudAuth.uid()
+            // Întâi marcajul „șters" (regulile verifică proprietarul). Abia apoi golim datele.
+            val body = JSONObject().apply { put("ts", System.currentTimeMillis() / 1000) }.toString()
             if (http("PUT", "$r/meta/$code/deleted.json", body).first !in 200..299) {
                 onDone(false, "Nu ești proprietarul acestui grup."); return@execute
             }
@@ -224,48 +243,6 @@ object CloudGateway {
             val slot = mine?.keys()?.asSequence()?.firstOrNull { mine.optJSONObject(it)?.optString("id") == code }
             if (slot != null) http("DELETE", "$r/owners/$token/groups/$slot.json")
             onDone(true, "Grupul a fost șters.")
-        }
-    }
-
-    // ---------- admin ----------
-
-    /** Întoarce codul HTTP: 2xx = cod corect, 401/403 = cod greșit, -1 = fără rețea. Nu stochează nimic. */
-    fun adminVerify(ctx: Context, code: String, onResult: (Int) -> Unit) {
-        if (!hasInternet(ctx.applicationContext)) { onResult(-1); return }
-        val r = root()
-        exec.execute { onResult(http("GET", "$r/adminCheck/${enc(code)}.json").first) }
-    }
-
-    /** ADMIN: șterge orice grup, după cod. */
-    fun adminDeleteGroup(ctx: Context, adminCode: String, code: String, onDone: (Boolean, String) -> Unit) {
-        if (!validCode(code)) { onDone(false, "Cod de grup invalid."); return }
-        if (!hasInternet(ctx.applicationContext)) { onDone(false, "Nu există internet."); return }
-        val r = root()
-        exec.execute {
-            if (http("GET", "$r/adminCheck/${enc(adminCode)}.json").first !in 200..299) { onDone(false, "Cod admin greșit."); return@execute }
-            val body = JSONObject().apply { put("ts", System.currentTimeMillis() / 1000); put("code", adminCode) }.toString()
-            if (http("PUT", "$r/meta/$code/deleted.json", body).first !in 200..299) { onDone(false, "Nu am putut marca grupul ca șters."); return@execute }
-            purge(code)
-            onDone(true, "Grupul $code a fost șters.")
-        }
-    }
-
-    /** ADMIN: șterge toate alarmele din grupul curent (marcaj „clearAt" + ștergere). */
-    fun adminClear(ctx: Context, code: String, onDone: (Boolean, String) -> Unit) {
-        if (!enabled) { onDone(false, "Intră întâi într-un grup."); return }
-        if (!hasInternet(ctx.applicationContext)) { onDone(false, "Nu există internet."); return }
-        val b = base()
-        exec.execute {
-            val nowSec = System.currentTimeMillis() / 1000
-            val body = JSONObject().apply { put("ts", nowSec); put("code", code) }.toString()
-            val (c, _) = http("PUT", "$b/clearAt.json", body)
-            if (c !in 200..299) {
-                onDone(false, if (c == 401 || c == 403) "Cod admin greșit (sau lipsește /config/adminCode în Firebase)." else "Eroare de rețea ($c).")
-                return@execute
-            }
-            parseObj(http("GET", "$b/sos.json").second)?.let { o -> for (k in o.keys()) { http("DELETE", "$b/sos/$k.json"); delResp(b, k) } }
-            MeshBus.applyClear(nowSec)
-            onDone(true, "Alarmele au fost șterse.")
         }
     }
 

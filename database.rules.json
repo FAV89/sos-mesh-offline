@@ -1,0 +1,73 @@
+{
+  "rules": {
+    "config": {
+      ".read": false,
+      ".write": false,
+      "admins": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid"
+        }
+      }
+    },
+    "g": {
+      "$gid": {
+        ".read": "auth != null",
+        "presence": {
+          "$uid": {
+            ".write": "auth != null && (root.child('config/admins/' + auth.uid).exists() || root.child('meta/' + $gid + '/owner').val() === auth.uid || ((!data.exists() || data.child('auth').val() === auth.uid) && (!newData.exists() || newData.child('auth').val() === auth.uid)))",
+            ".validate": "!newData.exists() || newData.hasChildren(['name','uid','lat','lon','timestamp','auth'])"
+          }
+        },
+        "sos": {
+          "$id": {
+            ".write": "auth != null && (root.child('config/admins/' + auth.uid).exists() || root.child('meta/' + $gid + '/owner').val() === auth.uid || ((!data.exists() || data.child('auth').val() === auth.uid) && (!newData.exists() || newData.child('auth').val() === auth.uid)))",
+            ".validate": "!newData.exists() || newData.hasChildren(['sosId','type','lat','lon','timestamp','auth'])"
+          }
+        },
+        "resp": {
+          "$aid": {
+            "$uid": {
+              ".write": "auth != null && (root.child('config/admins/' + auth.uid).exists() || root.child('meta/' + $gid + '/owner').val() === auth.uid || root.child('g/' + $gid + '/sos/' + $aid + '/auth').val() === auth.uid || ((!data.exists() || data.child('auth').val() === auth.uid) && (!newData.exists() || newData.child('auth').val() === auth.uid)))",
+              ".validate": "!newData.exists() || newData.hasChildren(['name','timestamp','auth'])"
+            }
+          }
+        },
+        "clearAt": {
+          ".write": "auth != null && root.child('config/admins/' + auth.uid).exists()",
+          ".validate": "newData.hasChildren(['ts']) && newData.child('ts').isNumber()"
+        }
+      }
+    },
+    "meta": {
+      "$gid": {
+        ".read": "auth != null",
+        "created": {
+          ".write": "auth != null && !data.exists() && newData.isNumber()"
+        },
+        "owner": {
+          ".write": "auth != null && !data.exists() && newData.val() === auth.uid",
+          ".validate": "newData.isString()"
+        },
+        "name": {
+          ".write": "auth != null && root.child('meta/' + $gid + '/owner').val() === auth.uid",
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "deleted": {
+          ".write": "auth != null && (root.child('config/admins/' + auth.uid).exists() || root.child('meta/' + $gid + '/owner').val() === auth.uid)",
+          ".validate": "newData.hasChildren(['ts']) && newData.child('ts').isNumber()"
+        }
+      }
+    },
+    "owners": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "groups": {
+          "$slot": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "!newData.exists() || newData.hasChildren(['id','name'])"
+          }
+        }
+      }
+    }
+  }
+}

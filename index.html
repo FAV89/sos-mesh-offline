@@ -263,7 +263,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
 
     <div class="card">
       <h3>Admin</h3>
-      <p class="note" id="adminNote">Șterge alarme false sau grupuri, cu codul de admin.</p>
+      <p class="note" id="adminNote">Șterge alarme false sau grupuri. Doar telefoanele admin înregistrate.</p>
       <button class="btn danger" id="btnAdmin">Admin</button>
     </div>
 
@@ -322,6 +322,37 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
   function now(){return Math.floor(Date.now()/1000)}
   function R(){return DB_URL.replace(/\/$/,'')}
+  // ---------- identitate anonimă Firebase (REST); în aplicație, jetonul vine din aplicația nativă ----------
+  var API_KEY='AIzaSyAUP8HB-FWVuJgPBU_toU2szA7WjIWnQsw';   // Web API key din consola Firebase (Project settings → General)
+  var AUTH={uid:'',token:'',refresh:'',exp:0};
+  try{var _st=JSON.parse(localStorage.getItem('sos-auth')||'null'); if(_st){AUTH.uid=_st.uid||'';AUTH.refresh=_st.refresh||''}}catch(e){}
+  function authStore(j){
+    AUTH.token=j.idToken||j.id_token||'';
+    AUTH.uid=j.localId||j.user_id||AUTH.uid;
+    AUTH.refresh=j.refreshToken||j.refresh_token||AUTH.refresh;
+    AUTH.exp=Date.now()+Number(j.expiresIn||j.expires_in||3600)*1000;
+    try{localStorage.setItem('sos-auth',JSON.stringify({uid:AUTH.uid,refresh:AUTH.refresh}))}catch(e){}
+    return AUTH.token;
+  }
+  function authPost(url,headers,body){
+    return fetch(url,{method:'POST',headers:headers,body:body}).then(function(r){if(!ok(r))throw 0;return r.json()});
+  }
+  function authToken(){
+    if(NATIVE){try{var nt=window.AndroidBridge.authToken();AUTH.uid=window.AndroidBridge.authUid()||AUTH.uid;if(nt)return Promise.resolve(nt)}catch(e){}}
+    if(AUTH.token&&Date.now()<AUTH.exp-60000) return Promise.resolve(AUTH.token);
+    if(!API_KEY) return Promise.resolve('');
+    var refreshed=AUTH.refresh
+      ?authPost('https://securetoken.googleapis.com/v1/token?key='+API_KEY,{'Content-Type':'application/x-www-form-urlencoded'},'grant_type=refresh_token&refresh_token='+encodeURIComponent(AUTH.refresh)).then(authStore).catch(function(){return ''})
+      :Promise.resolve('');
+    return refreshed.then(function(t){
+      if(t) return t;
+      return authPost('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key='+API_KEY,{'Content-Type':'application/json'},JSON.stringify({returnSecureToken:true})).then(authStore);
+    }).catch(function(){return ''});
+  }
+  function myUid(){return authToken().then(function(){return AUTH.uid})}
+  function dbFetch(url,opts){
+    return authToken().then(function(t){return fetch(url+(url.indexOf('?')<0?'?':'&')+'auth='+encodeURIComponent(t),opts)});
+  }
   function ok(r){return r.status>=200&&r.status<300}
   function isNull(x){return x===null||x===undefined}
   function rnd(alpha,n){var s='';for(var i=0;i<n;i++)s+=alpha[Math.floor(Math.random()*alpha.length)];return s}
@@ -383,7 +414,6 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   // ---------- Profil ----------
   var prof=(function(){var p={};try{p=JSON.parse(localStorage.getItem('sos-profile')||'{}')}catch(e){}return p})();
   if(!prof.uid) prof.uid=rnd('ABCDEFGHJKLMNPQRSTUVWXYZ23456789',4);
-  if(!prof.token) prof.token=rnd('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789',24);
   if(prof.presence===undefined) prof.presence=true;
   if(prof.presenceGlobal===undefined) prof.presenceGlobal=false;   // în GLOBAL locația nu se dă străinilor, doar alarmele
   if(prof.sound===undefined) prof.sound=true;
@@ -392,7 +422,6 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   function shareOn(){return isGlobal()?prof.presenceGlobal:prof.presence}
   function saveProf(){try{localStorage.setItem('sos-profile',JSON.stringify(prof))}catch(e){}}
   saveProf();
-  var adminCode=null;  // doar în memorie, pe durata sesiunii
 
   function syncNative(){
     nbCall(function(b){b.syncProfile(prof.name||'',prof.uid,prof.group||'',prof.groupName||'',!!shareOn())});
@@ -541,24 +570,24 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     if(!cloudOn()||!shareOn()||!me||!prof.name||sosOn) return;   // cât emit SOS, poziția mea e în alarmă
     if(!force&&Date.now()-lastPres<30000) return;
     lastPres=Date.now();
-    fetch(base()+'/presence/'+prof.uid+'.json',{method:'PUT',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:prof.name,uid:prof.uid,lat:me.lat,lon:me.lon,src:NATIVE?'apk':'web',timestamp:now()})}).catch(function(){});
+    myUid().then(function(a){return dbFetch(base()+'/presence/'+prof.uid+'.json',{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:prof.name,uid:prof.uid,lat:me.lat,lon:me.lon,src:NATIVE?'apk':'web',timestamp:now(),auth:a})})}).catch(function(){});
   }
-  function delPresence(){if(cloudOn()) fetch(base()+'/presence/'+prof.uid+'.json',{method:'DELETE'}).catch(function(){})}
+  function delPresence(){if(cloudOn()) dbFetch(base()+'/presence/'+prof.uid+'.json',{method:'DELETE'}).catch(function(){})}
   setInterval(function(){syncPresence(false)},15000);
 
   // ---------- Cloud: alarma mea (la 10 s, ca poziția să fie fluidă) ----------
   function putSos(){
     if(!cloudOn()||!me||!sosOn) return;
-    fetch(base()+'/sos/'+sosId+'.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      sosId:sosId,type:TYPES[sosType]||TYPES[0],lat:me.lat,lon:me.lon,hops:0,name:prof.name,uid:prof.uid,timestamp:now()
-    })}).catch(function(){});
+    myUid().then(function(a){return dbFetch(base()+'/sos/'+sosId+'.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      sosId:sosId,type:TYPES[sosType]||TYPES[0],lat:me.lat,lon:me.lon,hops:0,name:prof.name,uid:prof.uid,timestamp:now(),auth:a
+    })})}).catch(function(){});
   }
   setInterval(putSos,10000);
 
   function delResp(b,aid){
-    return fetch(b+'/resp/'+aid+'.json').then(function(r){return r.json()}).then(function(o){
-      return Promise.all(Object.keys(o||{}).map(function(k){return fetch(b+'/resp/'+aid+'/'+k+'.json',{method:'DELETE'})}));
+    return dbFetch(b+'/resp/'+aid+'.json').then(function(r){return r.json()}).then(function(o){
+      return Promise.all(Object.keys(o||{}).map(function(k){return dbFetch(b+'/resp/'+aid+'/'+k+'.json',{method:'DELETE'})}));
     }).catch(function(){});
   }
 
@@ -592,7 +621,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   function stopSos(){
     sosOn=false;
     nbCall(function(b){b.stopSos()});
-    if(cloudOn()){var b=base();fetch(b+'/sos/'+sosId+'.json',{method:'DELETE'}).catch(function(){});delResp(b,sosId)}
+    if(cloudOn()){var b=base();dbFetch(b+'/sos/'+sosId+'.json',{method:'DELETE'}).catch(function(){});delResp(b,sosId)}
     renderMe(); updSosUI(); syncPresence(true); lastResp=''; status('Alarma oprită.');
   }
   var sosTimer=null;
@@ -621,19 +650,19 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
 
   function respond(id){
     if(!cloudOn()||!prof.name){window.alert('Ai nevoie de poreclă și de un grup.');return}
-    fetch(base()+'/resp/'+id+'/'+prof.uid+'.json',{method:'PUT',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:prof.name,timestamp:now()})}).then(function(r){status(ok(r)?'Victima vede că vii spre ea.':'Nu am putut trimite.')}).catch(function(){status('Nu am putut trimite.')});
+    myUid().then(function(a){return dbFetch(base()+'/resp/'+id+'/'+prof.uid+'.json',{method:'PUT',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:prof.name,timestamp:now(),auth:a})})}).then(function(r){status(ok(r)?'Victima vede că vii spre ea.':'Nu am putut trimite.')}).catch(function(){status('Nu am putut trimite.')});
   }
   function adminDelAlert(id){
     var b=base();
-    fetch(b+'/sos/'+id+'.json',{method:'DELETE'}).then(function(){return delResp(b,id)}).then(function(){status('Alarma #'+id+' a fost ștearsă.');poll()}).catch(function(){});
+    dbFetch(b+'/sos/'+id+'.json',{method:'DELETE'}).then(function(){return delResp(b,id)}).then(function(){status('Alarma #'+id+' a fost ștearsă.');poll()}).catch(function(){});
   }
   function alertPopup(layer){
     var a=layer._a||{}, box=document.createElement('div'); box.className='pop';
     var age=Math.floor((now()-a.timestamp)/60);
     box.innerHTML='<b>'+esc(a.name?a.name+'#'+(a.uid||''):'Necunoscut')+'</b><br>SOS #'+esc(a.sosId)+' — '+esc(a.type)+'<br>vechime: '+age+' min • salturi: '+esc(a.hops)+'<br>'+esc(a.lat.toFixed(5))+', '+esc(a.lon.toFixed(5))+'<br>';
     if(a.sosId!==sosId||!sosOn){var b=document.createElement('button');b.textContent='VIN SPRE TINE';b.onclick=function(){respond(a.sosId)};box.appendChild(b)}
-    if(adminCode){var d=document.createElement('button');d.textContent='ȘTERGE (admin)';d.onclick=function(){adminDelAlert(a.sosId)};box.appendChild(d)}
+    if(isAdmin){var d=document.createElement('button');d.textContent='ȘTERGE (admin)';d.onclick=function(){adminDelAlert(a.sosId)};box.appendChild(d)}
     return box;
   }
   function announceAlert(a){
@@ -656,11 +685,11 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   function poll(){
     if(!cloudOn()) return;
     var b=base(), g=prof.group;
-    var reqs=[fetch(b+'/sos.json').then(function(r){return r.json()}),
-              fetch(b+'/presence.json').then(function(r){return r.json()}),
-              fetch(b+'/clearAt/ts.json').then(function(r){return r.json()}),
-              isGlobal()?Promise.resolve(null):fetch(R()+'/meta/'+g+'/deleted/ts.json').then(function(r){return r.json()})];
-    if(sosOn) reqs.push(fetch(b+'/resp/'+sosId+'.json').then(function(r){return r.json()}));
+    var reqs=[dbFetch(b+'/sos.json').then(function(r){return r.json()}),
+              dbFetch(b+'/presence.json').then(function(r){return r.json()}),
+              dbFetch(b+'/clearAt/ts.json').then(function(r){return r.json()}),
+              isGlobal()?Promise.resolve(null):dbFetch(R()+'/meta/'+g+'/deleted/ts.json').then(function(r){return r.json()})];
+    if(sosOn) reqs.push(dbFetch(b+'/resp/'+sosId+'.json').then(function(r){return r.json()}));
     Promise.all(reqs).then(function(res){
       if(g!==prof.group) return;
       cloudOk=true; updNet();
@@ -853,7 +882,7 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
 
   // ---------- Grupuri ----------
   function listOwned(){
-    return fetch(R()+'/owners/'+prof.token+'/groups.json').then(function(r){if(!ok(r))throw 0;return r.json()}).then(function(o){
+    return myUid().then(function(uid){return dbFetch(R()+'/owners/'+uid+'/groups.json')}).then(function(r){if(!ok(r))throw 0;return r.json()}).then(function(o){
       return Object.keys(o||{}).map(function(k){return {slot:k,id:(o[k]||{}).id,name:(o[k]||{}).name}});
     });
   }
@@ -882,8 +911,8 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     if(!needCrypto()) return;
     var np=askNamePass(); if(!np) return;
     groupId(np.name,np.pass).then(function(gid){
-      return Promise.all([fetch(R()+'/meta/'+gid+'/created.json').then(function(r){return r.json()}),
-                          fetch(R()+'/meta/'+gid+'/deleted/ts.json').then(function(r){return r.json()})]).then(function(a){
+      return Promise.all([dbFetch(R()+'/meta/'+gid+'/created.json').then(function(r){return r.json()}),
+                          dbFetch(R()+'/meta/'+gid+'/deleted/ts.json').then(function(r){return r.json()})]).then(function(a){
         if(isNull(a[0])){window.alert('Nu există un grup cu acest nume și această parolă.');return}
         if(!isNull(a[1])){window.alert('Acest grup a fost șters.');return}
         switchGroup(gid,np.name); status('Ai intrat în grupul '+np.name+'.');
@@ -895,17 +924,17 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     listOwned().then(function(owned){
       if(owned.length>=MAX_OWNED){window.alert('Ai deja '+MAX_OWNED+' grupuri create. Șterge unul ca să creezi altul.');return}
       var np=askNamePass(); if(!np) return;
-      var token=prof.token, H={'Content-Type':'application/json'};
+      var token=AUTH.uid, H={'Content-Type':'application/json'};
       var used={}; owned.forEach(function(g){used[g.slot]=1});
       var slot=['1','2','3'].filter(function(s){return !used[s]})[0];   // 3 sloturi = maxim 3 grupuri
       if(!slot){window.alert('Ai deja '+MAX_OWNED+' grupuri create.');return}
       return groupId(np.name,np.pass).then(function(gid){
-        return fetch(R()+'/owners/'+token+'/groups/'+slot+'.json',{method:'PUT',headers:H,body:JSON.stringify({id:gid,name:np.name})}).then(function(r){
+        return dbFetch(R()+'/owners/'+token+'/groups/'+slot+'.json',{method:'PUT',headers:H,body:JSON.stringify({id:gid,name:np.name})}).then(function(r){
           if(!ok(r)){window.alert('Nu am putut înregistra grupul.');return}
-          return fetch(R()+'/meta/'+gid+'/created.json',{method:'PUT',headers:H,body:String(now())}).then(function(r2){
-            if(!ok(r2)){fetch(R()+'/owners/'+token+'/groups/'+slot+'.json',{method:'DELETE'});window.alert('Există deja un grup cu acest nume și această parolă. Alege altă parolă.');return}
-            return Promise.all([fetch(R()+'/meta/'+gid+'/owner.json',{method:'PUT',headers:H,body:JSON.stringify(token)}),
-                                fetch(R()+'/meta/'+gid+'/name.json',{method:'PUT',headers:H,body:JSON.stringify(np.name)})]).then(function(){
+          return dbFetch(R()+'/meta/'+gid+'/created.json',{method:'PUT',headers:H,body:String(now())}).then(function(r2){
+            if(!ok(r2)){dbFetch(R()+'/owners/'+token+'/groups/'+slot+'.json',{method:'DELETE'});window.alert('Există deja un grup cu acest nume și această parolă. Alege altă parolă.');return}
+            return Promise.all([dbFetch(R()+'/meta/'+gid+'/owner.json',{method:'PUT',headers:H,body:JSON.stringify(token)}),
+                                dbFetch(R()+'/meta/'+gid+'/name.json',{method:'PUT',headers:H,body:JSON.stringify(np.name)})]).then(function(){
               switchGroup(gid,np.name);
               var inv='Grup: '+np.name+'\nParolă: '+np.pass;
               copyText(inv);
@@ -918,23 +947,23 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
   }
   function purge(code){
     var b=R()+'/g/'+code;
-    return fetch(b+'/sos.json').then(function(r){return r.json()}).then(function(o){
-      return Promise.all(Object.keys(o||{}).map(function(k){return fetch(b+'/sos/'+k+'.json',{method:'DELETE'}).then(function(){return delResp(b,k)})}));
-    }).then(function(){return fetch(b+'/presence.json')}).then(function(r){return r.json()}).then(function(o){
-      return Promise.all(Object.keys(o||{}).map(function(k){return fetch(b+'/presence/'+k+'.json',{method:'DELETE'})}));
+    return dbFetch(b+'/sos.json').then(function(r){return r.json()}).then(function(o){
+      return Promise.all(Object.keys(o||{}).map(function(k){return dbFetch(b+'/sos/'+k+'.json',{method:'DELETE'}).then(function(){return delResp(b,k)})}));
+    }).then(function(){return dbFetch(b+'/presence.json')}).then(function(r){return r.json()}).then(function(o){
+      return Promise.all(Object.keys(o||{}).map(function(k){return dbFetch(b+'/presence/'+k+'.json',{method:'DELETE'})}));
     });
   }
-  function markDeleted(code,secret){
-    return fetch(R()+'/meta/'+code+'/deleted.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:now(),code:secret})});
+  function markDeleted(code){
+    return dbFetch(R()+'/meta/'+code+'/deleted.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:now()})});
   }
   function deleteOwn(){
     listOwned().then(function(owned){
       if(!owned.length){window.alert('Nu ai grupuri create.');return}
       openMenu('Șterge ce grup?',owned.map(function(g){return {label:g.name,fn:function(){
         if(!window.confirm('Ștergi grupul '+g.name+'? Toate alarmele și pozițiile dispar.')) return;
-        purge(g.id).then(function(){return markDeleted(g.id,prof.token)}).then(function(r){
+        purge(g.id).then(function(){return markDeleted(g.id)}).then(function(r){
           if(!ok(r)){window.alert('Nu ești proprietarul acestui grup.');return}
-          fetch(R()+'/owners/'+prof.token+'/groups/'+g.slot+'.json',{method:'DELETE'});
+          dbFetch(R()+'/owners/'+AUTH.uid+'/groups/'+g.slot+'.json',{method:'DELETE'});
           if(g.id===prof.group) switchGroup('GLOBAL','GLOBAL');
           status('Grupul '+g.name+' a fost șters.');
         }).catch(function(){window.alert('Eroare de rețea.')});
@@ -942,44 +971,46 @@ nav{display:flex;background:var(--panel);border-top:1px solid var(--line);paddin
     }).catch(function(){window.alert('Nu am putut verifica (fără internet?).')});
   }
 
-  // ---------- Admin ----------
+  // ---------- Admin (doar telefoanele înregistrate în /config/admins/{uid}) ----------
+  var isAdmin=false;
   function updAdminUi(){
-    $('btnAdmin').textContent=adminCode?'Admin (activ)':'Admin';
-    $('adminNote').textContent=adminCode?'Mod admin activ în această sesiune. Pe alarme apare „ȘTERGE (admin)".':'Șterge alarme false sau grupuri, cu codul de admin.';
+    $('btnAdmin').textContent=isAdmin?'Admin (activ)':'Admin';
+    $('adminNote').textContent=isAdmin?'Mod admin activ. Pe alarme apare „ȘTERGE (admin)".':'Șterge alarme false sau grupuri. Doar telefoanele admin înregistrate.';
+  }
+  function checkAdmin(){
+    return myUid().then(function(uid){
+      if(!uid) return false;
+      return dbFetch(R()+'/config/admins/'+uid+'.json').then(function(r){return ok(r)?r.json():null}).then(function(v){return !isNull(v)});
+    }).catch(function(){return false});
   }
   function adminMenu(){
-    if(!adminCode){
-      var c=window.prompt('Cod admin:'); if(!c) return;
-      fetch(R()+'/adminCheck/'+encodeURIComponent(c)+'.json').then(function(r){
-        if(ok(r)){adminCode=c;updAdminUi();status('Mod admin activ.');adminMenu()}
-        else if(r.status===401||r.status===403) window.alert('Refuzat (HTTP '+r.status+'): codul nu coincide cu /config/adminCode din Firebase, sau regulile nu sunt publicate.');
-        else window.alert('Eroare Firebase (HTTP '+r.status+').');
-      }).catch(function(){window.alert('Nu am putut verifica (fără internet?).')});
-      return;
-    }
-    openMenu('Admin',[
-      {label:'Șterge toate alarmele din grupul curent',fn:function(){
-        if(!cloudOn()){window.alert('Intră întâi într-un grup.');return}
-        if(!window.confirm('Ștergi alarmele din grupul '+(prof.groupName||prof.group)+'?')) return;
-        var b=base(), ts=now();
-        fetch(b+'/clearAt.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:ts,code:adminCode})}).then(function(r){
-          if(!ok(r)){status('Cod admin greșit (sau lipsește /config/adminCode în Firebase).');return}
-          return fetch(b+'/sos.json').then(function(x){return x.json()}).then(function(o){
-            return Promise.all(Object.keys(o||{}).map(function(k){return fetch(b+'/sos/'+k+'.json',{method:'DELETE'}).then(function(){return delResp(b,k)})}));
-          }).then(function(){saveM([]);showManual();status('Alarmele au fost șterse.');poll()});
-        }).catch(function(){status('Eroare de rețea.')});
-      }},
-      {label:'Șterge un grup (după ID din consola Firebase)',fn:function(){
-        var code=clean(window.prompt('ID grup de șters (Firebase → meta):',''),20); if(code.length<6||code==='GLOBAL') return;
-        if(!window.confirm('Ștergi grupul '+code+'?')) return;
-        purge(code).then(function(){return markDeleted(code,adminCode)}).then(function(r){
-          if(!ok(r)){window.alert('Nu am putut șterge grupul.');return}
-          if(code===prof.group) switchGroup('GLOBAL','GLOBAL');
-          status('Grupul '+code+' a fost șters.');
-        }).catch(function(){window.alert('Eroare de rețea.')});
-      }},
-      {label:'Ieși din modul admin',fn:function(){adminCode=null;updAdminUi();status('Ai ieșit din modul admin.')}}
-    ]);
+    checkAdmin().then(function(a){
+      isAdmin=a; updAdminUi();
+      if(!a){window.alert('Acest telefon nu este admin.\nUid pentru Firebase (config → admins): '+(AUTH.uid||'indisponibil'));return}
+      openMenu('Admin',[
+        {label:'Șterge toate alarmele din grupul curent',fn:function(){
+          if(!cloudOn()){window.alert('Intră întâi într-un grup.');return}
+          if(!window.confirm('Ștergi alarmele din grupul '+(prof.groupName||prof.group)+'?')) return;
+          var b=base(), ts=now();
+          dbFetch(b+'/clearAt.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ts:ts})}).then(function(r){
+            if(!ok(r)){status('Nu ai drepturi de admin pe acest grup.');return}
+            return dbFetch(b+'/sos.json').then(function(x){return x.json()}).then(function(o){
+              return Promise.all(Object.keys(o||{}).map(function(k){return dbFetch(b+'/sos/'+k+'.json',{method:'DELETE'}).then(function(){return delResp(b,k)})}));
+            }).then(function(){saveM([]);showManual();status('Alarmele au fost șterse.');poll()});
+          }).catch(function(){status('Eroare de rețea.')});
+        }},
+        {label:'Șterge un grup (după ID din consola Firebase)',fn:function(){
+          var code=clean(window.prompt('ID grup de șters (Firebase → meta):',''),20); if(code.length<6||code==='GLOBAL') return;
+          if(!window.confirm('Ștergi grupul '+code+'?')) return;
+          purge(code).then(function(){return markDeleted(code)}).then(function(r){
+            if(!ok(r)){window.alert('Nu am putut șterge grupul (nu ești admin sau regulile lipsesc).');return}
+            if(code===prof.group) switchGroup('GLOBAL','GLOBAL');
+            status('Grupul '+code+' a fost șters.');
+          }).catch(function(){window.alert('Eroare de rețea.')});
+        }},
+        {label:'Ieși din modul admin',fn:function(){isAdmin=false;updAdminUi();status('Ai ieșit din modul admin.')}}
+      ]);
+    });
   }
 
   // ---------- SOS primit manual (din SMS) ----------

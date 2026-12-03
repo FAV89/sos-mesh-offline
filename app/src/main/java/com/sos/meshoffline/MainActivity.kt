@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
 
         MapConfig.configure(this)
         Profile.load(this)
+        CloudAuth.load(this)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         findTorch()
 
@@ -161,6 +162,13 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
     inner class AndroidBridge {
         @JavascriptInterface
         fun isNative(): Boolean = true
+
+        /** Jeton și uid ale contului anonim din aplicație: pagina le folosește ca să fie aceeași identitate. */
+        @JavascriptInterface
+        fun authToken(): String = CloudAuth.token()
+
+        @JavascriptInterface
+        fun authUid(): String = CloudAuth.uid()
 
         /** Aceeași identitate în pagină, în pachetele Bluetooth și în cloud. */
         @JavascriptInterface
