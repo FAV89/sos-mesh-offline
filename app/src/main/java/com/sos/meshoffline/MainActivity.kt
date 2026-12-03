@@ -69,7 +69,8 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
         window.statusBarColor = Color.parseColor("#101820")
         window.navigationBarColor = Color.parseColor("#101820")
         applyScreenFlag()
-        WebView.setWebContentsDebuggingEnabled(true)     // depanare: chrome://inspect
+        // depanare (chrome://inspect) doar în build-urile de depanare, nu în APK-ul instalat de utilizatori
+        WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
 
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0A0F14"))
@@ -270,7 +271,13 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
         webView.evaluateJavascript("if(typeof updateLocation==='function') updateLocation($lat, $lon, $acc);", null)
     }
 
+    /** Doar scheme sigure: un link din cloud (alarmă, nume) nu trebuie să lanseze intent:// sau alte aplicații. */
+    private val EXTERNAL_SCHEMES = setOf("https", "http", "sms", "tel", "mailto", "geo")
+
     private fun openExternal(url: String) {
+        if (Uri.parse(url).scheme?.lowercase() !in EXTERNAL_SCHEMES) {
+            Toast.makeText(this, "Link blocat.", Toast.LENGTH_SHORT).show(); return
+        }
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {

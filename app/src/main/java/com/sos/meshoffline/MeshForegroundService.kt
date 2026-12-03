@@ -79,7 +79,11 @@ class MeshForegroundService : Service() {
     private var lastMapCheck = 0L
     private var wasOnline = false
 
-    private val advertiseCallback = object : AdvertiseCallback() {}
+    private val advertiseCallback = object : AdvertiseCallback() {
+        override fun onStartFailure(errorCode: Int) {
+            MeshBus.status("Retransmisia Bluetooth nu a pornit (cod $errorCode). Alarmele primite nu se mai transmit.")
+        }
+    }
 
     private val locListener = object : LocationListener {
         override fun onLocationChanged(loc: Location) {
@@ -427,7 +431,8 @@ class MeshForegroundService : Service() {
         val settings = ScanSettings.Builder()
             .setScanMode(if (eco) ScanSettings.SCAN_MODE_LOW_POWER else ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
-        try { sc.startScan(listOf(filter), settings, scanCallback) } catch (_: Exception) {}
+        try { sc.startScan(listOf(filter), settings, scanCallback) }
+        catch (e: Exception) { MeshBus.status("Scanarea Bluetooth nu a pornit: ${e.javaClass.simpleName}") }
     }
 
     @SuppressLint("MissingPermission")

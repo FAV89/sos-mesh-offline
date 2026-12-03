@@ -34,6 +34,12 @@ object CloudGateway {
     )
 
     private val exec = Executors.newSingleThreadExecutor()
+    /** Alarmele SOS nu stau la coada după sondaje (poll) sau curățenii: au firul lor. */
+    private val sosExec = Executors.newSingleThreadExecutor()
+    private val CODE_RE = Regex("^[A-Za-z0-9]{6,20}$")
+
+    /** Cod de grup valid: doar litere și cifre, lungime 6-20 (îl punem în URL, deci nu lăsăm nimic altceva). */
+    private fun validCode(code: String) = CODE_RE.matches(code)
 
     val enabled: Boolean get() = DB_URL.isNotBlank() && Profile.cloudReady
 
@@ -91,7 +97,7 @@ object CloudGateway {
     ) {
         if (!enabled || !hasInternet(ctx.applicationContext)) { onDone(false); return }
         val b = base()
-        exec.execute {
+        sosExec.execute {
             val body = JSONObject().apply {
                 put("sosId", id)
                 put("type", MeshBus.TYPES.getOrElse(type) { MeshBus.TYPES[0] })
@@ -106,7 +112,7 @@ object CloudGateway {
     fun deleteAlert(ctx: Context, id: Int) {
         if (!enabled || !hasInternet(ctx.applicationContext)) return
         val b = base()
-        exec.execute {
+        sosExec.execute {
             http("DELETE", "$b/sos/$id.json")
             delResp(b, id.toString())
         }
@@ -148,7 +154,7 @@ object CloudGateway {
 
     /** Verifică dacă un cod de grup există și nu e șters. */
     fun checkGroup(ctx: Context, code: String, onResult: (Int) -> Unit) {
-        if (!hasInternet(ctx.applicationContext)) { onResult(GROUP_ERROR); return }
+        if (!validCode(code) || !hasInternet(ctx.applicationContext)) { onResult(GROUP_ERROR); return }
         val r = root()
         exec.execute {
             val (c1, t1) = http("GET", "$r/meta/$code/created.json")
@@ -204,17 +210,20 @@ object CloudGateway {
 
     /** Proprietarul șterge grupul: golește datele, apoi îl marchează „șters" (cu jetonul lui). */
     fun deleteOwnGroup(ctx: Context, code: String, onDone: (Boolean, String) -> Unit) {
+        if (!validCode(code)) { onDone(false, "Cod de grup invalid."); return }
         if (!hasInternet(ctx.applicationContext)) { onDone(false, "Nu există internet."); return }
         val r = root(); val token = Profile.ownerToken
         exec.execute {
-            purge(code)
+            // Întâi marcajul „șters" (regulile verifică jetonul proprietarului). Abia apoi golim datele.
             val body = JSONObject().apply { put("ts", System.currentTimeMillis() / 1000); put("code", token) }.toString()
-            if (http("PUT", "$r/meta/$code/deleted.json", body).first in 200..299) {
-                val mine = parseObj(http("GET", "$r/owners/$token/groups.json").second)
-                val slot = mine?.keys()?.asSequence()?.firstOrNull { mine.optJSONObject(it)?.optString("id") == code }
-                if (slot != null) http("DELETE", "$r/owners/$token/groups/$slot.json")
-                onDone(true, "Grupul a fost șters.")
-            } else onDone(false, "Nu ești proprietarul acestui grup.")
+            if (http("PUT", "$r/meta/$code/deleted.json", body).first !in 200..299) {
+                onDone(false, "Nu ești proprietarul acestui grup."); return@execute
+            }
+            purge(code)
+            val mine = parseObj(http("GET", "$r/owners/$token/groups.json").second)
+            val slot = mine?.keys()?.asSequence()?.firstOrNull { mine.optJSONObject(it)?.optString("id") == code }
+            if (slot != null) http("DELETE", "$r/owners/$token/groups/$slot.json")
+            onDone(true, "Grupul a fost șters.")
         }
     }
 
@@ -229,13 +238,15 @@ object CloudGateway {
 
     /** ADMIN: șterge orice grup, după cod. */
     fun adminDeleteGroup(ctx: Context, adminCode: String, code: String, onDone: (Boolean, String) -> Unit) {
+        if (!validCode(code)) { onDone(false, "Cod de grup invalid."); return }
         if (!hasInternet(ctx.applicationContext)) { onDone(false, "Nu există internet."); return }
         val r = root()
         exec.execute {
             if (http("GET", "$r/adminCheck/${enc(adminCode)}.json").first !in 200..299) { onDone(false, "Cod admin greșit."); return@execute }
-            purge(code)
             val body = JSONObject().apply { put("ts", System.currentTimeMillis() / 1000); put("code", adminCode) }.toString()
-            onDone(http("PUT", "$r/meta/$code/deleted.json", body).first in 200..299, "Grupul $code a fost șters.")
+            if (http("PUT", "$r/meta/$code/deleted.json", body).first !in 200..299) { onDone(false, "Nu am putut marca grupul ca șters."); return@execute }
+            purge(code)
+            onDone(true, "Grupul $code a fost șters.")
         }
     }
 
