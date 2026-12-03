@@ -24,8 +24,6 @@ object Profile {
     /** Vizibil pe hartă în comunitatea GLOBAL (implicit NU: locația ta nu e dată străinilor). */
     var presenceGlobal = false
         private set
-    /** Secret, rămâne doar pe telefon. Dovedește că ești proprietarul grupurilor create (max 3 per jeton). */
-        private set
 
     const val GLOBAL = "GLOBAL"
 
