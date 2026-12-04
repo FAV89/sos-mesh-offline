@@ -24,6 +24,7 @@ import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
@@ -169,6 +170,11 @@ class MainActivity : AppCompatActivity(), MeshBus.Listener, SensorEventListener 
 
         @JavascriptInterface
         fun authUid(): String = CloudAuth.uid()
+
+        /** ANDROID_ID: rămâne la reinstalarea APK-ului (aceeași semnătură), se schimbă doar la resetarea din fabrică. */
+        @JavascriptInterface
+        fun getDeviceId(): String =
+            "apk-" + (Settings.Secure.getString(this@MainActivity.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown")
 
         /** Aceeași identitate în pagină, în pachetele Bluetooth și în cloud. */
         @JavascriptInterface
