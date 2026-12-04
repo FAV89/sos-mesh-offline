@@ -56,30 +56,53 @@ jobs:
         print("Pictograma generata, fundal", hexbg)
         PY
 
-    - name: Build Debug APK
+    - name: Decode release keystore
+      env:
+        SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      run: |
+        if [ -z "$SIGNING_KEY" ]; then
+          echo "::error::Secretul SIGNING_KEY lipsește; nu publicăm release nesemnat."
+          exit 1
+        fi
+        echo "$SIGNING_KEY" | base64 --decode > "$RUNNER_TEMP/release.jks"
+        echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+    - name: Build release APK and AAB
+      env:
+        KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       run: |
         chmod +x gradlew || true
         gradle wrapper --gradle-version 8.5
-        ./gradlew assembleDebug
+        ./gradlew assembleRelease bundleRelease
 
-    - name: Upload APK
+    - name: Upload release artifacts
       uses: actions/upload-artifact@v4
       with:
         name: SOS-Mesh-App
-        path: app/build/outputs/apk/debug/app-debug.apk
+        path: |
+          app/build/outputs/apk/release/app-release.apk
+          app/build/outputs/bundle/release/app-release.aab
+        if-no-files-found: error
 
-    - name: Publish APK to GitHub Release
+    - name: Publish release to GitHub Release
       uses: softprops/action-gh-release@v3
       with:
         tag_name: apk-${{ github.run_number }}
         name: Build #${{ github.run_number }} (SOS Mesh Offline)
         body: |
           **Pagina web (fără instalare):** https://fav89.github.io/sos-mesh-offline/
-          **Aplicația Android:** descarcă `app-debug.apk` de mai jos și instalează-l (permite surse necunoscute).
+          **Aplicația Android:** descarcă `app-release.apk` de mai jos și instalează-l (permite surse necunoscute).
+          **Google Play:** încarcă `app-release.aab`.
           Pagina web e atașată și ca `index.html`, pentru uz local.
         files: |
-          app/build/outputs/apk/debug/app-debug.apk
+          app/build/outputs/apk/release/app-release.apk
+          app/build/outputs/bundle/release/app-release.aab
           index.html
+        make_latest: true
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         make_latest: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
